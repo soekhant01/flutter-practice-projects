@@ -134,7 +134,7 @@ class _CartAnimationState extends State<CartAnimation> with TickerProviderStateM
                     style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w700,
-                        color: Colors.white.withOpacity(0.95)),
+                        color: Colors.white.withValues(alpha: 0.95)),
                   )),
               Positioned(
                   top: 44,
@@ -147,7 +147,7 @@ class _CartAnimationState extends State<CartAnimation> with TickerProviderStateM
                       key: _cartKey,
                       padding: EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.12),
+                          color: Colors.white.withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                           boxShadow: const [
                             BoxShadow(blurRadius: 18, color: Color(0x66000000))
@@ -202,7 +202,7 @@ class _CartAnimationState extends State<CartAnimation> with TickerProviderStateM
                             end: Alignment.bottomRight),
                         boxShadow: [
                           BoxShadow(
-                              color: const Color(0xFFFF6A88).withOpacity(0.5),
+                              color: const Color(0xFFFF6A88).withValues(alpha: 0.5),
                               blurRadius: 22)
                         ]),
                     child: const Icon(
@@ -239,7 +239,7 @@ class _CartAnimationState extends State<CartAnimation> with TickerProviderStateM
                     end: Alignment.bottomRight),
                 boxShadow: [
                   BoxShadow(
-                      color: const Color(0xFFFF6A88).withOpacity(0.5),
+                      color: const Color(0xFFFF6A88).withValues(alpha: 0.5),
                       blurRadius: 28,
                       spreadRadius: 2)
                 ]),
