@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'assistive_touch/assistive_touch_scope.dart';
 import 'assistive_touch/assistive_touch_storage.dart';
+import 'core/app_destinations.dart';
 import 'router/app_router.dart';
 import 'widgets/main_bottom_navigation.dart';
 import 'widgets/stockm_drawer.dart';
@@ -20,7 +21,7 @@ class StockMApp extends StatefulWidget {
 class _StockMAppState extends State<StockMApp> {
   late final GoRouter _router = createRouter();
   late final AssistiveTouchStorage _storage =
-      AssistiveTouchStorage(widget.prefs);
+  AssistiveTouchStorage(widget.prefs);
 
   @override
   void dispose() {
@@ -44,6 +45,21 @@ class _StockMAppState extends State<StockMApp> {
       builder: (context, child) => AssistiveTouchScope(
         storage: _storage,
         bottomReserved: MainBottomNavigation.height,
+        // Long press: four circles (Overview, Sales, Purchase, Notifications).
+        // Evaluated on each long press so the current screen is highlighted.
+        quickActionsBuilder: () {
+          final path = _router.routerDelegate.currentConfiguration.uri.path;
+          return [
+            for (final d in appDestinations.where((d) => d.showInQuickMenu))
+              AssistiveTouchAction(
+                label: d.label,
+                icon: d.icon,
+                selectedIcon: d.selectedIcon,
+                isSelected: path.startsWith(d.path),
+                onSelected: () => _router.go(d.path),
+              ),
+          ];
+        },
         drawerBuilder: (context, close) => StockMDrawer(
           // This context is above the Router, so we use the router instance
           // directly instead of GoRouter.of(context).

@@ -2,9 +2,27 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'assistive_touch_button.dart';
 import 'assistive_touch_storage.dart';
+
+/// One circle in the long-press quick menu.
+class AssistiveTouchAction {
+  const AssistiveTouchAction({
+    required this.label,
+    required this.icon,
+    required this.onSelected,
+    this.selectedIcon,
+    this.isSelected = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData? selectedIcon;
+  final bool isSelected;
+  final VoidCallback onSelected;
+}
 
 /// Hosts ONE floating button above the whole app. Place it in
 /// `MaterialApp.router(builder: ...)`; it is independent of routes/screens.
@@ -19,19 +37,28 @@ class AssistiveTouchScope extends StatefulWidget {
     required this.child,
     required this.storage,
     required this.drawerBuilder,
+    this.quickActionsBuilder,
     this.bottomReserved = 0,
     this.edgeMargin = 8,
   });
 
   static const ValueKey<String> buttonKey = ValueKey('assistive_touch_button');
   static const ValueKey<String> visibilityKey =
-      ValueKey('assistive_touch_visibility');
+  ValueKey('assistive_touch_visibility');
+
+  /// Key of the i-th circle in the long-press menu (for tests).
+  static ValueKey<String> quickActionKey(int index) =>
+      ValueKey('assistive_touch_action_$index');
 
   final Widget child;
   final AssistiveTouchStorage storage;
 
   /// Builds the drawer panel. Call `close` to dismiss it.
   final Widget Function(BuildContext context, VoidCallback close) drawerBuilder;
+
+  /// Called on every long press; returns the circles to show. Null disables
+  /// the long-press menu.
+  final List<AssistiveTouchAction> Function()? quickActionsBuilder;
 
   /// Height of the bottom navigation bar (excluding the system inset). The
   /// button can never rest on top of it.
@@ -53,23 +80,27 @@ class _Bounds {
   final double maxY;
 
   Offset resting(bool isLeft, double fraction) => Offset(
-        isLeft ? minX : maxX,
-        minY + (maxY - minY) * fraction,
-      );
+    isLeft ? minX : maxX,
+    minY + (maxY - minY) * fraction,
+  );
 
   Offset clamp(Offset o) => Offset(
-        math.min(math.max(o.dx, minX), maxX),
-        math.min(math.max(o.dy, minY), maxY),
-      );
+    math.min(math.max(o.dx, minX), maxX),
+    math.min(math.max(o.dy, minY), maxY),
+  );
 }
 
 class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   static const double _size = AssistiveTouchButton.defaultSize;
+  static const double _itemSize = 52;
+  static const double _menuRadius = 92;
 
   late final AnimationController _snapController;
   late final CurvedAnimation _snapCurve;
   late final AnimationController _drawerController;
+  late final AnimationController _menuController;
+  List<AssistiveTouchAction> _menuActions = const [];
   Animation<Offset>? _snapAnimation;
 
   late bool _isLeft;
@@ -97,8 +128,14 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
       duration: const Duration(milliseconds: 260),
       reverseDuration: const Duration(milliseconds: 220),
     )..addStatusListener((_) {
-        if (mounted) setState(() {}); // toggles button visibility
-      });
+      if (mounted) setState(() {}); // toggles button visibility
+    });
+
+    _menuController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 160),
+    );
 
     WidgetsBinding.instance.addObserver(this);
   }
@@ -109,6 +146,7 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
     _snapCurve.dispose();
     _snapController.dispose();
     _drawerController.dispose();
+    _menuController.dispose();
     super.dispose();
   }
 
@@ -116,6 +154,10 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
   /// router is not something this demo has verified on-device.)
   @override
   Future<bool> didPopRoute() async {
+    if (!_menuController.isDismissed) {
+      _closeMenu();
+      return true;
+    }
     if (!_drawerController.isDismissed) {
       _closeDrawer();
       return true;
@@ -125,6 +167,180 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
 
   void _openDrawer() => _drawerController.forward();
   void _closeDrawer() => _drawerController.reverse();
+
+  /// Tap: open the drawer; if the quick menu is showing, just close it.
+  void _handleTap() {
+    if (_menuController.isDismissed) {
+      _openDrawer();
+    } else {
+      _closeMenu();
+    }
+  }
+
+  void _openMenu() {
+    final builder = widget.quickActionsBuilder;
+    if (builder == null || !_drawerController.isDismissed) return;
+    final actions = builder();
+    if (actions.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    setState(() => _menuActions = actions);
+    _menuController.forward();
+  }
+
+  void _closeMenu() => _menuController.reverse();
+
+  void _selectAction(AssistiveTouchAction action) {
+    _closeMenu();
+    action.onSelected();
+  }
+
+  /// Fan of circles on the side of the button that faces the screen centre.
+  /// The whole fan is shifted (never squashed) to stay inside the safe area.
+  List<Offset> _menuTargets(Offset buttonOffset, Size screen, EdgeInsets pad) {
+    final n = _menuActions.length;
+    final center = buttonOffset + const Offset(_size / 2, _size / 2);
+    final inward = center.dx < screen.width / 2 ? 1.0 : -1.0;
+    final spread = n > 1 ? 50.0 * (n - 1) : 0.0; // degrees between first/last
+    final step = n > 1 ? spread / (n - 1) : 0.0;
+
+    final raw = <Offset>[
+      for (var i = 0; i < n; i++)
+            () {
+          final a = (-spread / 2 + step * i) * math.pi / 180;
+          return center +
+              Offset(inward * _menuRadius * math.cos(a),
+                  _menuRadius * math.sin(a));
+        }(),
+    ];
+
+    const half = _itemSize / 2;
+    const labelRoom = 18.0;
+    final minY = pad.top + half + 8;
+    final maxY = screen.height - pad.bottom - half - labelRoom - 8;
+    final top = raw.map((o) => o.dy).reduce(math.min);
+    final bottom = raw.map((o) => o.dy).reduce(math.max);
+    var dy = 0.0;
+    if (top < minY) {
+      dy = minY - top;
+    } else if (bottom > maxY) {
+      dy = maxY - bottom;
+    }
+
+    final minX = pad.left + 40.0;
+    final maxX = screen.width - pad.right - 40.0;
+    return [
+      for (final o in raw)
+        Offset(math.min(math.max(o.dx, minX), maxX), o.dy + dy),
+    ];
+  }
+
+  Widget _buildMenuLayer(Offset buttonOffset, Size screen, EdgeInsets pad) {
+    return AnimatedBuilder(
+      animation: _menuController,
+      builder: (context, _) {
+        final t = _menuController.value;
+        if (t == 0 || _menuActions.isEmpty) return const SizedBox.shrink();
+
+        final center = buttonOffset + const Offset(_size / 2, _size / 2);
+        final targets = _menuTargets(buttonOffset, screen, pad);
+        final n = _menuActions.length;
+
+        return Material(
+          type: MaterialType.transparency, // builder context has no Material
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _closeMenu,
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.35 * t),
+                  ),
+                ),
+              ),
+              for (var i = 0; i < n; i++)
+                _buildMenuItem(
+                  context,
+                  index: i,
+                  count: n,
+                  t: t,
+                  from: center,
+                  to: targets[i],
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMenuItem(
+      BuildContext context, {
+        required int index,
+        required int count,
+        required double t,
+        required Offset from,
+        required Offset to,
+      }) {
+    final action = _menuActions[index];
+    final scheme = Theme.of(context).colorScheme;
+
+    // Stagger: each circle starts slightly after the previous one.
+    final start = (index / count) * 0.35;
+    final local = ((t - start) / (1 - start)).clamp(0.0, 1.0).toDouble();
+    final p = Curves.easeOutBack.transform(local);
+    final pos = Offset.lerp(from, to, p)!;
+
+    final selected = action.isSelected;
+    return Positioned(
+      left: pos.dx - 40,
+      top: pos.dy - _itemSize / 2,
+      width: 80,
+      child: Opacity(
+        opacity: local,
+        child: Transform.scale(
+          scale: 0.3 + 0.7 * p,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Material(
+                key: AssistiveTouchScope.quickActionKey(index),
+                color: selected ? scheme.primary : scheme.surface,
+                shape: const CircleBorder(),
+                elevation: 6,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => _selectAction(action),
+                  child: SizedBox(
+                    width: _itemSize,
+                    height: _itemSize,
+                    child: Icon(
+                      selected
+                          ? (action.selectedIcon ?? action.icon)
+                          : action.icon,
+                      color: selected ? scheme.onPrimary : scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                action.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  shadows: [Shadow(blurRadius: 4, color: Colors.black54)],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   _Bounds _computeBounds(Size size, EdgeInsets padding) {
     final m = widget.edgeMargin;
@@ -150,6 +366,7 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
   }
 
   void _onPanStart(DragStartDetails details) {
+    if (!_menuController.isDismissed) _closeMenu();
     final start = _currentOffset(); // read before stopping the animation
     _snapController.stop();
     setState(() {
@@ -168,7 +385,7 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
     final targetY = math.min(math.max(_liveOffset.dy, b.minY), b.maxY);
     final target = Offset(snapLeft ? b.minX : b.maxX, targetY);
     final fraction =
-        b.maxY > b.minY ? (targetY - b.minY) / (b.maxY - b.minY) : 0.5;
+    b.maxY > b.minY ? (targetY - b.minY) / (b.maxY - b.minY) : 0.5;
 
     setState(() {
       _isDragging = false;
@@ -200,6 +417,10 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
 
               return Stack(
                 children: [
+                  Positioned.fill(
+                    child: _buildMenuLayer(
+                        offset, constraints.biggest, padding),
+                  ),
                   Positioned(
                     left: offset.dx,
                     top: offset.dy,
@@ -211,7 +432,8 @@ class _AssistiveTouchScopeState extends State<AssistiveTouchScope>
                         ignoring: !visible,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: _openDrawer,
+                          onTap: _handleTap,
+                          onLongPress: _openMenu,
                           onPanStart: _onPanStart,
                           onPanUpdate: _onPanUpdate,
                           onPanEnd: _onPanEnd,
